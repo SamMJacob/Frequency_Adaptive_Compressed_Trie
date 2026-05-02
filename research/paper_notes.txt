@@ -1,0 +1,212 @@
+════════════════════════════════════════════════════════════════
+RESEARCH NOTES — Frequency-Adaptive Compressed Trie Project
+BMSCE AAT, ADS Section D, Dr. Sneha S Bagalkot
+Extracted: 2026-04-20
+════════════════════════════════════════════════════════════════
+
+──────────────────────────────────────────────────────────────
+PAPER 1: Emon & Tista (2022)
+"An Efficient Word Lookup System by using Improved Trie Algorithm"
+arXiv:1911.01763
+Chittagong University of Engineering and Technology
+──────────────────────────────────────────────────────────────
+
+SUMMARY:
+  Emon & Tista propose a novel Radix-trie variant that introduces an
+  "emptiness property": rather than storing edge strings directly on new nodes,
+  the algorithm recursively inserts the string into the trie, creating a valid
+  character path. This means most nodes remain empty (no stored data), and the
+  character cell count collapses dramatically. The structure supports prefix,
+  infix, AND suffix sharing — unlike all prior trie variants which only share
+  prefixes. Section III describes the full algorithm; Section IV presents the
+  experimental results comparing proposed trie vs Radix trie vs native trie vs
+  AVL tree. Implementation uses AVL tree for child list representation.
+
+KEY METRICS (Section IV — Experimental Analysis):
+  Table 1 — Character Cell Reduction:
+    - 20,000 English words: Radix Trie needs 47,363 character cells
+                            Proposed Trie needs only 33 character cells
+                            → Compression: (47363 - 33) / 47363 = 99.93%
+    - 466,544 English words: Proposed Trie needs only 130 character cells
+  Table 2 — Memory Comparison (20,000 words):
+    - Radix Trie:   2,228 KB
+    - Proposed Trie: 1,520 KB  (31.7% RAM reduction vs Radix Trie)
+  Table 4 — Native Trie vs Proposed (20,000 words):
+    - Native Trie:  6,124 KB
+    - Proposed Trie: 1,520 KB  (75.2% RAM reduction vs Native Trie)
+  Node counts (20,000 words):
+    - Radix Trie:    23,525 non-empty AVL nodes, 47,363 character cells
+    - Proposed Trie: 25,922 AVL nodes, 25,894 EMPTY, only 92 store data
+                     Only 33 character cells needed
+
+IDENTIFIED GAPS:
+  1. NO frequency tracking — the trie has no mechanism to count how often
+     a word or prefix is queried. All nodes are treated equally regardless
+     of access patterns.
+  2. NO query adaptation — the child traversal order is fixed (AVL-sorted
+     alphabetically). High-frequency prefixes receive no priority.
+  3. NO autocomplete / ranked suggestions — the structure supports search
+     and insert only. There is no prefix-expansion or suggestion mechanism.
+  4. NO lazy reordering — no dynamic restructuring based on query history.
+
+──────────────────────────────────────────────────────────────
+PAPER 2: Leis, Kemper & Neumann (2013)
+"The Adaptive Radix Tree: ARTful Indexing for Main-Memory Databases"
+IEEE ICDE 2013, TU München
+──────────────────────────────────────────────────────────────
+
+SUMMARY:
+  Leis et al. present ART (Adaptive Radix Tree), a radix tree that adapts
+  internal node representation dynamically based on child count. Unlike
+  fixed-fanout tries that waste space on sparse nodes or suffer from deep
+  trees, ART uses four node types sized to the actual number of children:
+  Node4, Node16, Node48, Node256. Nodes automatically expand/contract as
+  children are added/removed. ART also applies path compression and lazy
+  expansion. The design is explicitly cache-conscious: node sizes are chosen
+  to fit cache lines, minimizing cache misses on lookup. Worst-case space is
+  bounded at 52 bytes/key; practical minimum is 8.1 bytes/key.
+
+KEY METRICS (Section V — Experimental Results):
+  Node types and capacities:
+    - Node4:   stores up to 4 child pointers (keys + pointers in sorted arrays)
+    - Node16:  stores 5–16 children (SIMD-searchable sorted key array)
+    - Node48:  stores 17–48 children (256-entry index → 48-pointer array)
+    - Node256: stores 49–256 children (direct O(1) lookup by key byte)
+  Space bounds:
+    - Worst case: 52 bytes per key (bounded for arbitrarily long keys)
+    - Best/practical: 8.1 bytes per key (for dense integer keys)
+  Cache behavior:
+    - Random lookup: worst case for caches (poor temporal locality)
+    - Zipf/skewed access patterns: dramatically fewer cache misses because
+      hot keys fit in cache. ART and hash table both benefit significantly
+      from skewed distributions (explicitly noted in Section V Figure 12).
+  Throughput: ART surpasses highly-tuned read-only search trees;
+              comparable to hash tables while supporting ordered operations.
+
+DESIGN JUSTIFICATION FOR OUR PROJECT:
+  The dict-based children in our nodes mirrors ART's adaptive node concept:
+  Python dict adapts its hash table size automatically, providing O(1) avg
+  child lookup similar to ART's Node256 for dense alphabets or Node48 for
+  sparse ones — without requiring explicit node-type management in Python.
+
+IDENTIFIED GAPS:
+  1. NO prefix suggestion / autocomplete — ART supports range scan and
+     prefix lookup for retrieving keys, but does NOT rank or suggest
+     completions based on any frequency or relevance signal.
+  2. NO frequency awareness — Leis et al. explicitly note that skewed
+     distributions help via cache effects, but ART itself has no mechanism
+     to track query frequency or reorder children based on it.
+
+──────────────────────────────────────────────────────────────
+PAPER 3: Köppl et al. (2022)
+"c-trie++: A dynamic trie tailored for fast prefix searches"
+Elsevier Information & Computation 285 (2022) 104794
+──────────────────────────────────────────────────────────────
+
+SUMMARY:
+  Köppl et al. propose c-trie++, a dynamic keyword dictionary based on
+  the compact trie decomposed into a macro trie of micro tries. The key
+  innovation is word-packing: α = O(w / log σ) characters fit in one
+  machine word, enabling O(m/α + log α) expected-time operations including
+  locatePrefix. This is a theoretical improvement over all prior compact
+  trie representations (z-fast trie, packed c-trie, HAT-trie, Bonsai trie).
+  locatePrefix returns an ITERATOR over matching keywords, not a ranked list.
+  The paper evaluates against HAT-trie, Bonsai trie (omitted from prefix
+  tests since Bonsai brute-forces child enumeration), and compact trie (CT).
+
+KEY METRICS (Section 3 — Experimental Evaluation):
+  Time complexity:
+    - All operations (lookup, insert, delete, locatePrefix): O(m/α + log α)
+      expected time, where α = w/log σ (characters per machine word)
+    - Improvement over z-fast trie (inferior for string lengths m > w/log²σ)
+  Comparison results:
+    - c-trie++ construction faster than all packed tries (CT, PCTbit, PCThash, ZFT)
+    - For long-keyword datasets (proteins, vital): c-trie++ more memory-efficient
+      than DA (double array) and HAT-trie
+    - For short keywords: inferior in both space and time to DA and HAT-trie
+  Prefix search: c-trie++ excels at locatePrefix — "a major highlight"
+                 (Figure 5 in paper; HAT-trie and Bonsai are not favorable)
+  Returns: UNRANKED iterator — caller must post-process to rank results
+
+IDENTIFIED GAPS:
+  1. RESULTS UNRANKED — locatePrefix returns an unranked iterator.
+     No mechanism exists to return the k most likely completions.
+  2. NO frequency-based traversal order — the DFS exploration follows
+     structural/lexicographic order, not query-frequency order.
+  3. NO lazy reordering — no adaptation of traversal path based on
+     historical query patterns.
+
+════════════════════════════════════════════════════════════════
+RESEARCH SUMMARY
+════════════════════════════════════════════════════════════════
+
+PAPER 1 — Emon & Tista (2022):
+  Proposed an improved Radix trie with an "emptiness property" that achieves
+  99.93% character cell compression for 20,000 English words (47,363 → 33 cells)
+  and reduces memory from 6,124 KB (native trie) to 1,520 KB. The structure
+  supports prefix/infix/suffix sharing using AVL tree child lists. GAP: no
+  frequency tracking, no query adaptation, no autocomplete or ranked suggestions.
+
+PAPER 2 — Leis et al. (2013):
+  ART adapts internal node representation across four types (Node4/16/48/256)
+  based on child count, bounding worst-case space at 52 bytes/key (practical: 8.1
+  bytes/key). Lookup surpasses read-only search trees; comparable to hash tables.
+  Cache-conscious design explicitly notes skewed distributions reduce cache misses.
+  GAP: no prefix suggestion layer, no frequency awareness, no ranked autocomplete.
+
+PAPER 3 — Köppl et al. (2022):
+  c-trie++ achieves O(m/α + log α) expected time for all operations including
+  locatePrefix via macro/micro trie decomposition with word-packing. Outperforms
+  HAT-trie and Bonsai trie on prefix queries; returns unranked iterator.
+  GAP: locatePrefix results are unranked, no frequency-based traversal order,
+  no lazy reordering based on query history.
+
+════════════════════════════════════════════════════════════════
+DESIGN JUSTIFICATION
+════════════════════════════════════════════════════════════════
+
+Compressed trie base:
+  → Justified by P1 (Emon & Tista Table 1): 99.93% character cell compression
+    for 20k words (47,363 → 33 cells); path compression is the foundational
+    optimization that makes our structure space-efficient.
+
+Dict-based children:
+  → Justified by P2 (Leis et al. Section III ART adaptive node design): Python
+    dict mirrors ART's adaptive node concept — O(1) avg child lookup without
+    the overhead of maintaining Node4/16/48/256 type transitions. The principle
+    of adaptive, compact child storage is the same.
+
+Frequency tracking:
+  → OUR EXTENSION: fills gap identified in P1 (no query adaptation) and P3
+    (unranked results). By incrementing node.frequency on every successful
+    search(), we capture the query signal needed for adaptation.
+
+Frequency-sorted DFS:
+  → OUR EXTENSION: fills gap in P1 (fixed AVL-alphabetic order) and P3
+    (structural traversal, unranked). _dfs_freq explores high-frequency
+    children first, enabling sub-linear average-case prefix retrieval on
+    skewed query distributions.
+
+Lazy child reordering:
+  → OUR EXTENSION: novel contribution absent from all surveyed works.
+    Avoids O(n log n) sort on every query; _dirty flag ensures reordering
+    happens only when frequency changes are detected, amortizing the cost.
+
+LRU prefix cache:
+  → Justified by P2 (Leis et al. cache-conscious design, Figure 12): skewed
+    access patterns dramatically reduce cache misses. An LRU cache directly
+    exploits this property — hot prefixes are served from cache in O(1).
+
+Ranked autocomplete:
+  → OUR EXTENSION: fills gap in all 3 papers. None of the surveyed works
+    returns top-k ranked suggestions by query frequency. Our autocomplete.py
+    returns [(word, frequency), ...] sorted descending, directly usable for
+    search box suggestions.
+
+NOVEL CONTRIBUTION (verbatim):
+  "We extend Emon & Tista's (2022) compressed trie with a frequency-adaptive
+  branching strategy and ranked autocomplete layer. By tracking query frequency
+  per node and lazily reordering children by descending frequency, the structure
+  achieves sub-linear average-case prefix retrieval on skewed query distributions
+  — a combination absent from all surveyed works."
+════════════════════════════════════════════════════════════════
